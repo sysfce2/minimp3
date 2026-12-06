@@ -85,7 +85,7 @@ Also you can use ``MINIMP3_ONLY_MP3`` define to strip MP1/MP2 decoding code.
 MINIMP3_ONLY_SIMD define controls generic (non SSE/NEON) code generation (always enabled on x64/arm64 targets).
 In case you do not want any platform-specific SIMD optimizations, you can define ``MINIMP3_NO_SIMD``.
 MINIMP3_NONSTANDARD_BUT_LOGICAL define saves some code bytes, and enforces non-standard but logical behaviour of mono-stereo transition (rare case).
-MINIMP3_FLOAT_OUTPUT makes ``mp3dec_decode_frame()`` output to be float instead of short and additional function mp3dec_f32_to_s16 will be available for float->short conversion if needed.
+MINIMP3_FLOAT_OUTPUT makes ``mp3dec_decode_frame()`` output to be float instead of short and additional function mp3dec_f32_to_s16 will be available for float->short conversion if needed. Float output is not clipped to ``[-1, 1]``; clip it yourself if required.
 
 Then. we decode the input stream frame-by-frame:
 
@@ -147,6 +147,20 @@ If ``frame_bytes == 0``, the other fields may be uninitialized or unchanged; if
 As a special case, the decoder supports already split MP3 streams (for example,
 after doing an MP4 demux). In this case, the input buffer must contain _exactly
 one_ non-free-format frame.
+
+## Installing minimp3 (vcpkg)
+
+Alternatively, you can build and install minimp3 using [vcpkg](https://github.com/Microsoft/vcpkg/) dependency manager:
+
+```sh or powershell
+    git clone https://github.com/Microsoft/vcpkg.git
+    cd vcpkg
+    ./bootstrap-vcpkg.sh # "./bootstrap-vcpkg.bat" for powershell
+    ./vcpkg integrate install
+    ./vcpkg install minimp3
+```
+
+The minimp3 port in vcpkg is kept up to date by Microsoft team members and community contributors. If the version is out of date, please [create an issue or pull request](https://github.com/Microsoft/vcpkg) on the vcpkg repository.
 
 ## Seeking
 
@@ -244,19 +258,30 @@ int mp3dec_ex_open_w(mp3dec_ex_t *dec, const wchar_t *file_name, int seek_method
 ```
 
 Use MINIMP3_NO_STDIO define to exclude STDIO functions.
+On Windows the ``const char*`` file names are expected to be UTF-8 (they are converted with ``MultiByteToWideChar(CP_UTF8, ...)``), use the ``_w`` variants to pass UTF-16 directly.
+UWP (``WINAPI_FAMILY_APP``) builds require ``_WIN32_WINNT >= 0x0A00``.
 MINIMP3_ALLOW_MONO_STEREO_TRANSITION allows mixing mono and stereo in same file.
 In that case ``mp3dec_frame_info_t->channels = 0`` is reported on such files and correct channels number passed to progress_cb callback for each frame in mp3dec_frame_info_t structure.
 MP3D_PROGRESS_CB is optional and can be NULL, example of file decoding:
 
 ```c
     mp3dec_t mp3d;
-    mp3dec_file_info_t info;
-    if (mp3dec_load(&mp3d, input_file_name, &info, NULL, NULL))
+    mp3dec_file_info_t info = { 0 };
+    int res = mp3dec_load(&mp3d, input_file_name, &info, NULL, NULL);
+    if (res)
     {
-        /* error */
+        /* error (e.g. corrupted file or unsupported mid-file format change);
+           note: info.buffer may still contain partially decoded samples
+           on some errors (MP3D_E_DECODE, MP3D_E_MEMORY) */
     }
-    /* mp3dec_file_info_t contains decoded samples and info,
-       use free(info.buffer) to deallocate samples */
+    /* mp3dec_file_info_t contains decoded samples and info */
+    /* ... process audio ... */
+    /* info.buffer is allocated with MINIMP3_MALLOC/MINIMP3_REALLOC, so it must be
+       released with the matching MINIMP3_FREE, also when res != 0, to avoid
+       leaking it (info is not touched on early param/open errors, hence the
+       { 0 } initializer and the NULL check above) */
+    if (info.buffer)
+        MINIMP3_FREE(info.buffer);
 ```
 
 Example of file decoding with seek capability:
@@ -286,6 +311,7 @@ Example of file decoding with seek capability:
 ## Bindings
 
  * https://github.com/tosone/minimp3 - go bindings
+ * https://github.com/cowork-ai/go-minimp3 - go bindings
  * https://github.com/notviri/rmp3 - rust `no_std` bindings which don't allocate.
  * https://github.com/germangb/minimp3-rs - rust bindings
  * https://github.com/johangu/node-minimp3 - NodeJS bindings
